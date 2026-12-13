@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.npm-cache/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+public/data/
+data/
+*.csv
+*.xls
+*.xlsx
+*.xlsm
+*.pdf
+*.db
+*.sqlite*
