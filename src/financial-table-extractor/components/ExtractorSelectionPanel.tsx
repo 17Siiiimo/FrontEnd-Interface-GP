@@ -1,32 +1,28 @@
 import { useRef, useState, type DragEvent } from 'react'
-import { AlertCircle, BarChart3, Building2, Check, FileText, FileUp, Layers3, X } from 'lucide-react'
+import { AlertCircle, ArrowRight, FileText, FileUp, LoaderCircle } from 'lucide-react'
 import { Button } from '@shared/components/ui/button'
-import type { ExtractionRequest, Perimeter, TableId } from '../api/financialExtractorApi'
+import type { ExtractionRequest, TableId } from '../api/financialExtractorApi'
 import { cn } from '../lib/utils'
 
-const TABLEAUX: { value: TableId; label: string }[] = [
-  { value: 'actif', label: 'Bilan Actif' },
-  { value: 'passif', label: 'Bilan Passif' },
-  { value: 'cpc', label: 'Compte de Produits et Charges (CPC)' },
-  { value: 'esg', label: 'État des soldes de gestion (ESG)' },
+const DEFAULT_TABLES: TableId[] = [
+  'consolides_actif', 'consolides_passif', 'consolides_cpc',
+  'sociaux_actif', 'sociaux_passif', 'sociaux_cpc', 'sociaux_esg',
 ]
 
 interface Props {
   isProcessing: boolean
   onSubmit: (selection: ExtractionRequest) => void
+  compact?: boolean
 }
 
 function formatFileSize(size: number) {
-  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} Ko`
-  return `${(size / (1024 * 1024)).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`
+  if (size < 1024 * 1024) return Math.max(1, Math.round(size / 1024)) + ' Ko'
+  return (size / (1024 * 1024)).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' Mo'
 }
 
-export function ExtractorSelectionPanel({ isProcessing, onSubmit }: Props) {
+export function ExtractorSelectionPanel({ isProcessing, onSubmit, compact = false }: Props) {
   const [pdfFile, setPdfFile] = useState<File | null>(null)
   const [pdfError, setPdfError] = useState('')
-  const [selectionError, setSelectionError] = useState('')
-  const [typeCompte, setTypeCompte] = useState<Perimeter>('sociaux')
-  const [tableaux, setTableaux] = useState<TableId[]>([])
   const [isDraggingFile, setIsDraggingFile] = useState(false)
   const pdfInputRef = useRef<HTMLInputElement>(null)
 
@@ -41,57 +37,32 @@ export function ExtractorSelectionPanel({ isProcessing, onSubmit }: Props) {
     setPdfError('')
   }
 
-  const handleFileDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleFileDrop = (event: DragEvent<HTMLLabelElement>) => {
     event.preventDefault()
     setIsDraggingFile(false)
     if (!isProcessing) handlePdfSelected(event.dataTransfer.files[0])
-  }
-
-  const handleRemovePdf = () => {
-    setPdfFile(null)
-    setPdfError('')
-    if (pdfInputRef.current) pdfInputRef.current.value = ''
-  }
-
-  const handleToggleTableau = (value: TableId) => {
-    if (value === 'esg' && typeCompte !== 'sociaux') return
-    setSelectionError('')
-    setTableaux((current) => current.includes(value)
-      ? current.filter((tableau) => tableau !== value)
-      : [...current, value])
-  }
-
-  const handleChangeScope = (value: Perimeter) => {
-    setTypeCompte(value)
-    if (value !== 'sociaux') {
-      setTableaux((current) => current.filter((tableau) => tableau !== 'esg'))
-    }
   }
 
   const handleSubmit = () => {
     if (isProcessing) return
     if (!pdfFile) {
       setPdfError('Sélectionnez un fichier PDF avant de lancer l’extraction.')
-      return
-    }
-    if (tableaux.length === 0) {
-      setSelectionError('Sélectionnez au moins un tableau à extraire.')
+      pdfInputRef.current?.focus()
       return
     }
     setPdfError('')
-    setSelectionError('')
-    onSubmit({ file: pdfFile, perimeter: typeCompte, tables: [...tableaux] })
+    onSubmit({ file: pdfFile, tables: [...DEFAULT_TABLES] })
   }
 
   return (
-    <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm sm:p-7">
-      <header className="border-b border-zinc-100 pb-4">
-        <h2 className="text-lg font-semibold tracking-tight text-zinc-900">Importer un rapport PDF</h2>
-        <p className="mt-1 text-sm text-zinc-500">Sélectionnez un rapport depuis votre ordinateur, puis choisissez les tableaux à extraire.</p>
-      </header>
-
-      <div className="mt-5 space-y-6">
-        <div
+    <section className={cn('mx-auto w-full', compact ? 'max-w-none' : 'max-w-3xl')} aria-label="Importer et extraire un rapport financier">
+      <div className={cn(
+        compact
+          ? 'grid grid-cols-1 gap-2 rounded-xl border border-zinc-200/80 bg-white p-2 shadow-sm sm:grid-cols-[minmax(0,1fr)_220px]'
+          : 'rounded-3xl border border-zinc-200/80 bg-white p-4 shadow-lg shadow-zinc-900/5 sm:p-6',
+      )}>
+        <label
+          htmlFor="financial-report"
           onDragEnter={(event) => {
             event.preventDefault()
             if (!isProcessing) setIsDraggingFile(true)
@@ -102,154 +73,72 @@ export function ExtractorSelectionPanel({ isProcessing, onSubmit }: Props) {
           }}
           onDrop={handleFileDrop}
           className={cn(
-            'rounded-xl border px-4 py-3 transition-colors sm:px-5',
-            isDraggingFile ? 'border-brand bg-brand/10' : 'border-zinc-200 bg-zinc-50/70',
+            'group cursor-pointer border transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-brand/20',
+            compact
+              ? 'flex min-h-12 min-w-0 items-center justify-start gap-3 rounded-lg border-zinc-200 px-3 py-2 text-left hover:border-brand/40 hover:bg-orange-50/30'
+              : 'flex min-h-56 flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-8 text-center focus-within:ring-4 focus-within:ring-brand/15 sm:min-h-64',
+            isProcessing && 'cursor-wait opacity-60',
+            isDraggingFile
+              ? 'border-brand bg-orange-50'
+              : pdfFile
+                ? compact ? 'border-emerald-300 bg-emerald-50/40' : 'border-emerald-300 bg-emerald-50/40 hover:border-emerald-400'
+                : compact ? 'bg-white' : 'border-zinc-200 bg-zinc-50/70 hover:border-brand/50 hover:bg-orange-50/40',
           )}
         >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className={cn(
-                'flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors',
-                isDraggingFile ? 'bg-brand text-white' : 'bg-white text-brand shadow-sm',
-              )}>
-                {pdfFile ? <FileText className="size-5" aria-hidden /> : <FileUp className="size-5" aria-hidden />}
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-zinc-900">Fichier du rapport</h3>
-                {pdfFile ? (
-                  <p className="mt-0.5 truncate text-xs text-zinc-600" title={pdfFile.name}>
-                    {pdfFile.name} <span className="text-zinc-400">· {formatFileSize(pdfFile.size)}</span>
-                  </p>
-                ) : (
-                  <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">
-                    {isDraggingFile ? 'Déposez le PDF pour l’ajouter.' : 'Glissez un PDF ici ou choisissez-le sur votre ordinateur.'}
-                  </p>
-                )}
-              </div>
-            </div>
+          <span className={cn(
+            'flex shrink-0 items-center justify-center transition-colors',
+            compact ? 'size-9 rounded-lg' : 'size-14 rounded-2xl',
+            pdfFile ? 'bg-emerald-100 text-emerald-700' : 'bg-white text-brand shadow-sm ring-1 ring-zinc-200/80 group-hover:text-orange-700',
+          )}>
+            {pdfFile ? <FileText className={compact ? 'size-4' : 'size-6'} aria-hidden /> : <FileUp className={compact ? 'size-4' : 'size-6'} aria-hidden />}
+          </span>
+          <span className={cn(
+            'max-w-full break-words font-semibold text-zinc-900',
+            compact ? 'min-w-0 flex-1 truncate text-sm' : 'mt-5 text-base sm:text-lg',
+          )}>
+            {isDraggingFile ? 'Déposez votre PDF ici' : pdfFile ? pdfFile.name : compact ? 'Importer un autre rapport PDF' : 'Glissez-déposez votre rapport PDF'}
+          </span>
+          <span id="financial-report-hint" className={cn('text-zinc-500', compact ? 'hidden text-xs sm:block' : 'mt-2 text-sm')}>
+            {pdfFile ? formatFileSize(pdfFile.size) + (compact ? '' : ' · Cliquez pour remplacer le fichier') : compact ? 'PDF' : 'ou cliquez pour parcourir votre ordinateur'}
+          </span>
+          {!compact && <span className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-medium text-zinc-500 ring-1 ring-zinc-200/80">
+            <AlertCircle className="size-3.5" aria-hidden />
+            Format accepté : PDF
+          </span>}
+          <input
+            ref={pdfInputRef}
+            id="financial-report"
+            type="file"
+            accept=".pdf,application/pdf"
+            className="sr-only"
+            aria-label="Choisir un rapport PDF"
+            aria-describedby={pdfError ? 'financial-report-hint financial-report-error' : 'financial-report-hint'}
+            aria-invalid={Boolean(pdfError)}
+            disabled={isProcessing}
+            onChange={(event) => {
+              handlePdfSelected(event.currentTarget.files?.[0])
+              event.currentTarget.value = ''
+            }}
+          />
+        </label>
 
-            <div className="flex shrink-0 items-center gap-2 pl-[52px] sm:pl-0">
-              {pdfFile && (
-                <button
-                  type="button"
-                  onClick={handleRemovePdf}
-                  disabled={isProcessing}
-                  className="flex size-9 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-white hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
-                  aria-label="Retirer le PDF sélectionné"
-                  title="Retirer le PDF"
-                >
-                  <X className="size-4" aria-hidden />
-                </button>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-sm font-semibold text-zinc-800 shadow-sm hover:border-brand/40 hover:bg-brand/5"
-                disabled={isProcessing}
-                onClick={() => pdfInputRef.current?.click()}
-              >
-                <FileUp className="size-4 text-brand" aria-hidden />
-                {pdfFile ? 'Remplacer' : 'Parcourir'}
-              </Button>
-              <input
-                ref={pdfInputRef}
-                type="file"
-                accept=".pdf,application/pdf"
-                className="hidden"
-                aria-label="Choisir un fichier PDF"
-                disabled={isProcessing}
-                onChange={(event) => {
-                  handlePdfSelected(event.currentTarget.files?.[0])
-                  event.currentTarget.value = ''
-                }}
-              />
-            </div>
-          </div>
+        {!compact && pdfError && <p id="financial-report-error" role="alert" className="mt-3 text-sm font-medium text-rose-700">{pdfError}</p>}
 
-          {pdfError && <p role="alert" className="mt-2 pl-[52px] text-xs font-medium text-rose-700">{pdfError}</p>}
-          {!pdfFile && (
-            <p className="mt-2 flex items-center gap-1.5 pl-[52px] text-[11px] leading-relaxed text-zinc-400">
-              <AlertCircle className="size-3.5 shrink-0" aria-hidden />
-              Format accepté : PDF. Le fichier sera envoyé au lancement de l&apos;extraction.
-            </p>
+        <Button
+          type="button"
+          disabled={isProcessing}
+          onClick={handleSubmit}
+          className={cn(
+            'h-12 rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:brightness-95',
+            compact ? 'w-full sm:rounded-lg' : 'mt-5 w-full',
           )}
-        </div>
+        >
+          {isProcessing
+            ? <><LoaderCircle className="size-4 animate-spin" aria-hidden />Extraction en cours…</>
+            : <>Lancer l’extraction<ArrowRight className="size-4" aria-hidden /></>}
+        </Button>
 
-        <div>
-          <h3 className="mb-3 text-sm font-semibold text-zinc-800">Type de comptes</h3>
-          <div role="group" aria-label="Type de comptes" className="grid gap-2 rounded-2xl border border-zinc-200/70 bg-zinc-50/80 p-2 sm:grid-cols-2">
-            {[
-              { value: 'sociaux' as Perimeter, label: 'Comptes sociaux', icon: Building2 },
-              { value: 'consolides' as Perimeter, label: 'Comptes consolidés', icon: Layers3 },
-            ].map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={typeCompte === option.value}
-                disabled={isProcessing}
-                onClick={() => handleChangeScope(option.value)}
-                className={cn(
-                  'flex min-h-12 items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-                  typeCompte === option.value
-                    ? 'border-brand/40 bg-brand/10 text-zinc-900 ring-1 ring-brand/25 shadow-sm'
-                    : 'border-transparent bg-white text-zinc-600 shadow-sm hover:border-zinc-200 hover:text-zinc-900',
-                )}
-              >
-                <option.icon className="size-4 shrink-0" aria-hidden />
-                {option.label}
-                {typeCompte === option.value && <Check className="size-3.5 shrink-0 text-brand" aria-hidden />}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-zinc-800">Tableaux à extraire</h3>
-            <span className="text-xs text-zinc-400">
-              {tableaux.length} / {typeCompte === 'sociaux' ? TABLEAUX.length : TABLEAUX.length - 1} sélectionnés
-            </span>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {TABLEAUX.map((tableau) => {
-              const selected = tableaux.includes(tableau.value)
-              const disabled = isProcessing || (tableau.value === 'esg' && typeCompte !== 'sociaux')
-              return (
-                <button
-                  key={tableau.value}
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={disabled}
-                  title={tableau.value === 'esg' && typeCompte === 'consolides' ? 'L’ESG consolidé n’est pas pris en charge.' : undefined}
-                  onClick={() => handleToggleTableau(tableau.value)}
-                  className={cn(
-                    'flex min-h-24 items-center gap-3 rounded-xl border p-4 text-left text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-40',
-                    selected
-                      ? 'border-brand/40 bg-brand/10 text-zinc-900 ring-1 ring-brand/25 shadow-sm'
-                      : 'border-zinc-200 bg-white text-zinc-700 shadow-sm hover:border-zinc-300 hover:bg-zinc-50/80',
-                  )}
-                >
-                  <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-xl', selected ? 'bg-brand/10 text-brand' : 'bg-zinc-50 text-zinc-400')}>
-                    <BarChart3 className="size-5" aria-hidden />
-                  </span>
-                  <span className="min-w-0 flex-1 leading-snug">{tableau.label}</span>
-                  <span aria-hidden className={cn('flex size-4 shrink-0 items-center justify-center rounded border', selected ? 'border-brand bg-brand text-white' : 'border-zinc-300 bg-white')}>
-                    {selected && <Check className="size-3" />}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-          {typeCompte === 'consolides' && <p className="mt-3 text-xs text-zinc-500">L’ESG n’est pas disponible pour les comptes consolidés.</p>}
-          {selectionError && <p role="alert" className="mt-3 text-xs font-medium text-rose-700">{selectionError}</p>}
-        </div>
-
-        <div className="flex flex-col gap-3 border-t border-zinc-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs leading-relaxed text-zinc-500">Le traitement peut prendre plusieurs minutes selon le rapport.</p>
-          <Button type="button" disabled={isProcessing} onClick={handleSubmit} className="h-11 rounded-lg bg-brand px-5 text-sm font-semibold text-white">
-            Lancer l’extraction
-          </Button>
-        </div>
+        {compact && pdfError && <p id="financial-report-error" role="alert" className="text-sm font-medium text-rose-700 sm:col-span-2">{pdfError}</p>}
       </div>
     </section>
   )

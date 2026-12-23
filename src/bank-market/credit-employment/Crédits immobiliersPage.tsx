@@ -17,10 +17,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { CREDIT_EMPLOYMENT_NAV } from '../../layout/analyseCihNav'
 import { AnalysisScopeFilters, type AnalysisScope } from '../AnalysisScope'
 import { BankMultiSelect } from '../overview/DashboardCharts'
+import { historicalAxisLabel, historicalAxisTicks, quarterlyValueLabelContent } from '../overview/QuarterlyValueLabels'
+import { useDimmedChartLines } from '../overview/useDimmedChartLines'
 import { buttonClass, ChartPanel, Definition, Field, inputClass, SectionTitle } from '../overview/ui'
 import {
-  COLORS,
-  defaultChartBanks,
+  bankSeriesColor, defaultChartBanks, defaultHistoryStart,
   displayAmount,
   frequencyPeriods,
   METRIC_LABELS,
@@ -390,9 +391,10 @@ function RealEstateHistoryGraph({ scope, mode }: { scope: AnalysisScope; mode: R
   const model = scope.model
   const [metric, setMetric] = useState<RealEstateMetric>('realEstate')
   const [frequency, setFrequency] = useState<Frequency>(scope.frequency)
-  const [start, setStart] = useState(scope.effectiveStart)
+  const [start, setStart] = useState(() => defaultHistoryStart(scope.periods))
   const [end, setEnd] = useState(scope.effectiveEnd)
   const [hoveredSeriesKey, setHoveredSeriesKey] = useState<string | null>(null)
+  const { dimmedSeries, toggleSeries } = useDimmedChartLines()
   const [selectedBanks, setSelectedBanks] = useState(() =>
     defaultChartBanks(model, scope.effectiveReference, scope.primaryBank),
   )
@@ -417,13 +419,13 @@ function RealEstateHistoryGraph({ scope, mode }: { scope: AnalysisScope; mode: R
       : [scope.primaryBank, ...current])
   }, [scope.primaryBank])
 
-  const series = useMemo(() => selectedBanks.flatMap((bank, index) => {
+  const series = useMemo(() => selectedBanks.flatMap((bank) => {
     const entity = model.banks.find((item) => item.id === bank)
     return entity ? [{
-      key: `bank-${index}`,
+      key: `bank-${bank}`,
       bank,
       label: entity.label,
-      color: bankColor(bank, scope.primaryBank),
+      color: bankSeriesColor(bank),
     }] : []
   }), [selectedBanks, model.banks, scope.primaryBank])
 
@@ -534,10 +536,10 @@ function RealEstateHistoryGraph({ scope, mode }: { scope: AnalysisScope; mode: R
         <>
           <div className="mb-3 mt-4 flex flex-wrap gap-x-3 gap-y-1" aria-label="Banques affichées dans le graphique">
             {series.map((item) => (
-              <span key={item.key} className="inline-flex items-center gap-1.5 text-[10px] text-zinc-600">
+              <button key={item.key} type="button" aria-pressed={dimmedSeries.has(item.key)} title={dimmedSeries.has(item.key) ? `Rétablir ${item.label}` : `Atténuer ${item.label}`} onClick={() => toggleSeries(item.key)} className={`inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-[10px] hover:bg-zinc-100 ${dimmedSeries.has(item.key) ? 'opacity-40' : ''} ${item.bank === 'CIH' ? 'font-extrabold text-orange-700' : 'text-zinc-600'}`}>
                 <span className="size-2.5 rounded-full" style={{ backgroundColor: item.color }} />
                 {item.label}{item.bank === scope.primaryBank ? ' · principale' : ''}
-              </span>
+              </button>
             ))}
           </div>
           <div
@@ -550,11 +552,12 @@ function RealEstateHistoryGraph({ scope, mode }: { scope: AnalysisScope; mode: R
             onMouseLeave={() => setHoveredSeriesKey(null)}
           >
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 18, bottom: 8, left: 4 }}>
+              <LineChart data={chartData} margin={{ top: 26, right: mode === 'share' ? 118 : 18, bottom: 8, left: 4 }}>
                 <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" />
                 <XAxis
                   dataKey="period"
-                  tickFormatter={(value: string) => periodLabel(value, frequency)}
+                  ticks={historicalAxisTicks(periods, frequency)}
+                  tickFormatter={(value: string) => historicalAxisLabel(value, frequency)}
                   minTickGap={28}
                   tick={{ fontSize: 10, fill: '#71717a' }}
                 />
@@ -586,12 +589,15 @@ function RealEstateHistoryGraph({ scope, mode }: { scope: AnalysisScope; mode: R
                     data-series-key={item.key}
                     name={`${item.label}${item.bank === scope.primaryBank ? ' · principale' : ''}`}
                     stroke={item.color}
-                    strokeWidth={item.bank === scope.primaryBank ? 3 : 1.8}
+                    strokeWidth={item.bank === 'CIH' ? 4 : 1.8}
+                    opacity={dimmedSeries.has(item.key) ? 0.3 : 1}
+                    cursor="pointer"
+                    onClick={() => toggleSeries(item.key)}
                     dot={false}
                     activeDot={hoveredSeriesKey === item.key ? { r: 4, strokeWidth: 1 } : false}
                     connectNulls={false}
                     isAnimationActive={false}
-                  />
+                  ><LabelList content={quarterlyValueLabelContent({ periods: periods, color: item.color, emphasis: item.bank === 'CIH', percentage: mode === 'share', unit: scope.unit, pdm: mode === 'share' ? { rows: chartData, key: item.key } : undefined, dimmed: dimmedSeries.has(item.key) })} /></Line>
                 ))}
                 {series.map((item) => (
                   <Line
@@ -601,7 +607,9 @@ function RealEstateHistoryGraph({ scope, mode }: { scope: AnalysisScope; mode: R
                     name={item.label}
                     stroke="transparent"
                     strokeWidth={8}
-                    pointerEvents="stroke"
+                    pointerEvents={dimmedSeries.has(item.key) ? 'none' : 'stroke'}
+                    cursor="pointer"
+                    onClick={() => toggleSeries(item.key)}
                     dot={false}
                     activeDot={false}
                     connectNulls={false}
@@ -939,12 +947,6 @@ function PortfolioStructureTooltip({ active, payload, frequency, unit, model }: 
   )
 }
 
-function bankColor(bank: string, primaryBank: string) {
-  if (bank === primaryBank) return PRIMARY_COLOR
-  let hash = 0
-  for (let index = 0; index < bank.length; index++) hash = (hash * 31 + bank.charCodeAt(index)) >>> 0
-  return COLORS[hash % COLORS.length]
-}
 
 // Carte KPI : valeur, unité éventuelle, code GPBM et infobulle de définition/source.
 function CreditKpiCard({

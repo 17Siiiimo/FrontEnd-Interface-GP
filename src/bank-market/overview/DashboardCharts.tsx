@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
-import { Bar, BarChart, Brush, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { LabelList, Bar, BarChart, Brush, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { csv } from './export'
+import { historicalAxisLabel, historicalAxisTicks, quarterlyValueLabelContent } from './QuarterlyValueLabels'
+import { useDimmedChartLines } from './useDimmedChartLines'
 import { buttonClass, ChartPanel, ExportButton, inputClass } from './ui'
 import {
-  COLORS, METRIC_LABELS, PRIMARY_COLOR, RISK_LABELS, displayAmount,
-  frequencyPeriods, periodLabel, rankBanks, rankRiskBanks,
+  METRIC_LABELS, PRIMARY_COLOR, RISK_LABELS, bankSeriesColor, displayAmount,
+  defaultHistoryStart, frequencyPeriods, periodLabel, rankBanks, rankRiskBanks,
   type Frequency, type GpbmDashboardData, type GpbmMetric, type GpbmModel,
   type RankingMode, type RiskMode,
 } from '../gpbmModel'
@@ -42,13 +44,6 @@ const BANK_CATEGORY_ORDER: CompetitiveGroup[] = ['leaders', 'universal', 'busine
 
 function competitiveGroup(bankId: string): CompetitiveGroup {
   return BANK_CATEGORY_ORDER.find((group) => CATEGORY_BANK_IDS[group].includes(bankId)) ?? 'other'
-}
-
-function getBankColor(id: string, selectedBank: string): string {
-  if (id === selectedBank) return PRIMARY_COLOR
-  let hash = 0
-  for (let index = 0; index < id.length; index++) hash = (hash * 31 + id.charCodeAt(index)) >>> 0
-  return COLORS[hash % COLORS.length]
 }
 
 export function BankMultiSelect({
@@ -144,6 +139,7 @@ export function BankMultiSelect({
             <div className="ml-3 mt-1 grid gap-1 sm:grid-cols-2">
               {group.matchingBanks.map((bank) => <label key={bank.id} className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-zinc-700 hover:bg-zinc-50">
                 <input type="checkbox" className="shrink-0 accent-orange-600" checked={selected.includes(bank.id)} onChange={(event) => onChange(event.target.checked ? [...selected, bank.id] : selected.filter((id) => id !== bank.id))} />
+                <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: bankSeriesColor(bank.id) }} aria-hidden="true" />
                 <span className={`truncate ${bank.id === primaryBank ? 'font-semibold text-orange-700' : ''}`}>{bank.label}{bank.id === primaryBank ? ' · principale' : ''}</span>
               </label>)}
             </div>
@@ -203,7 +199,8 @@ export function DashboardHistoryChart({
   riskMode?: RiskMode; onRiskMode?: (mode: RiskMode) => void; sector?: boolean;
 }) {
   const [hoveredSeriesKey, setHoveredSeriesKey] = useState<string | null>(null)
-  const defaultStart = periods[0] ?? availablePeriods[0] ?? ''
+  const { dimmedSeries, toggleSeries } = useDimmedChartLines()
+  const defaultStart = defaultHistoryStart(periods.length ? periods : availablePeriods)
   const defaultEnd = periods.at(-1) ?? availablePeriods.at(-1) ?? ''
   const [chartFrequency, setChartFrequency] = useState<Frequency>(frequency)
   const [chartStart, setChartStart] = useState(defaultStart)
@@ -216,8 +213,8 @@ export function DashboardHistoryChart({
   const entityIds = sector ? ['Secteur Bancaire'] : selectedBanks
   const metrics: GpbmMetric[] = sector ? ['credits', 'deposits'] : metric ? [metric] : []
   const series = entityIds.flatMap<HistoryChartSeries>((bank) => {
-    if (activeMode === 'ces' || activeMode === 'sinistrality' || activeMode === 'coverage') return [{ key: `${activeMode}:${bank}`, bank, metric: activeMode, label: `${data.banks.find((entity) => entity.id === bank)?.label ?? bank}`, color: getBankColor(bank, primaryBank) }]
-    return metrics.map((item): HistoryChartSeries => ({ key: `${item}:${bank}`, bank, metric: item, label: sector ? METRIC_LABELS[item] : data.banks.find((entity) => entity.id === bank)?.label ?? bank, color: sector ? (item === 'credits' ? '#ed6a25' : '#087f8c') : getBankColor(bank, primaryBank) }))
+    if (activeMode === 'ces' || activeMode === 'sinistrality' || activeMode === 'coverage') return [{ key: `${activeMode}:${bank}`, bank, metric: activeMode, label: `${data.banks.find((entity) => entity.id === bank)?.label ?? bank}`, color: bankSeriesColor(bank) }]
+    return metrics.map((item): HistoryChartSeries => ({ key: `${item}:${bank}`, bank, metric: item, label: sector ? METRIC_LABELS[item] : data.banks.find((entity) => entity.id === bank)?.label ?? bank, color: sector ? (item === 'credits' ? '#ed6a25' : '#087f8c') : bankSeriesColor(bank) }))
   })
   const rows = chartPeriods.map((period) => {
     const row: Record<string, string | number | null> = { period }
@@ -252,7 +249,7 @@ export function DashboardHistoryChart({
     {onSelectedBanks && <div className="shrink-0"><BankMultiSelect banks={data.banks} selected={selectedBanks} onChange={onSelectedBanks} primaryBank={primaryBank} label={number} /></div>}
   </div>}>
     <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px]" aria-label={`Légende ${number}`}>
-      {series.map((item) => <span key={item.key} className="inline-flex items-center gap-1.5 text-zinc-600"><span className="size-2.5 rounded-full" style={{ backgroundColor: item.color }} />{item.label}{item.bank === primaryBank && !sector ? ' · principale' : ''}</span>)}
+      {series.map((item) => <button key={item.key} type="button" aria-pressed={dimmedSeries.has(item.key)} title={dimmedSeries.has(item.key) ? `Rétablir ${item.label}` : `Atténuer ${item.label}`} onClick={() => toggleSeries(item.key)} className={`inline-flex items-center gap-1.5 rounded px-1 hover:bg-zinc-100 ${dimmedSeries.has(item.key) ? 'opacity-40' : ''} ${item.bank === 'CIH' ? 'font-extrabold text-orange-700' : 'text-zinc-600'}`}><span className="size-2.5 rounded-full" style={{ backgroundColor: item.color }} />{item.label}{item.bank === primaryBank && !sector ? ' · principale' : ''}</button>)}
     </div>
     <p className="mb-3 text-[11px] text-zinc-500">{activeMode === 'share' ? 'Part de marché · encours bancaire / encours officiel Secteur Bancaire × 100' : activeMode === 'sinistrality' ? 'Sinistralité = créances en souffrance clientNpl / créances brutes clientGross × 100' : activeMode === 'coverage' ? 'Couverture = provisions clientProvisions / créances en souffrance clientNpl × 100' : `${activeMode === 'ces' ? 'CES (clientNpl)' : METRIC_LABELS[metric ?? 'credits']} · valeurs en ${unit}`} · {periodLabel(chartPeriods[0] ?? '2026-09', chartFrequency)} – {periodLabel(chartPeriods.at(-1) ?? '2026-09', chartFrequency)}</p>
     {!hasValues ? <p className="flex h-72 items-center justify-center rounded-lg bg-zinc-50 text-sm text-zinc-500">Aucune observation disponible sur cette sélection.</p> : <div className="min-w-0" onMouseMove={(event) => {
@@ -261,13 +258,13 @@ export function DashboardHistoryChart({
       if (key) setHoveredSeriesKey((current) => current === key ? current : key)
     }} onMouseLeave={() => setHoveredSeriesKey(null)}>
       <ResponsiveContainer width="100%" height={340} minWidth={0}>
-      <LineChart data={rows} margin={{ top: 12, right: 18, left: 6, bottom: 6 }}>
+      <LineChart data={rows} margin={{ top: 26, right: activeMode === 'share' ? 118 : 18, left: 6, bottom: 6 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#eef0f3" vertical={false} />
-        <XAxis dataKey="period" tickFormatter={(period) => periodLabel(String(period), chartFrequency)} minTickGap={70} fontSize={11} tickLine={false} />
+        <XAxis dataKey="period" ticks={historicalAxisTicks(chartPeriods, chartFrequency)} tickFormatter={(period) => historicalAxisLabel(String(period), chartFrequency)} minTickGap={36} fontSize={11} tickLine={false} />
         <YAxis tickFormatter={formatter} width={88} fontSize={10} tickLine={false} axisLine={false} />
         <Tooltip content={<ChartTooltip active={false} data={data} model={model} series={series} frequency={chartFrequency} mode={activeMode} unit={unit} hoveredSeriesKey={hoveredSeriesKey} />} />
-        {series.map((item) => <Line key={item.key} dataKey={item.key} data-series-key={item.key} name={item.label} stroke={item.color} strokeWidth={item.bank === primaryBank ? 3 : 2} dot={false} activeDot={hoveredSeriesKey === item.key ? { r: 4 } : false} connectNulls={false} isAnimationActive={false} />)}
-        {series.map((item) => <Line key={`hover-target-${item.key}`} dataKey={item.key} data-series-key={item.key} name={item.label} stroke="transparent" strokeWidth={8} pointerEvents="stroke" dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />)}
+        {series.map((item) => <Line key={item.key} dataKey={item.key} data-series-key={item.key} name={item.label} stroke={item.color} strokeWidth={item.bank === 'CIH' ? 4 : 2} opacity={dimmedSeries.has(item.key) ? 0.3 : 1} cursor="pointer" onClick={() => toggleSeries(item.key)} dot={false} activeDot={hoveredSeriesKey === item.key ? { r: 4 } : false} connectNulls={false} isAnimationActive={false}><LabelList content={quarterlyValueLabelContent({ periods: chartPeriods, color: item.color, emphasis: item.bank === 'CIH', percentage: activeMode === 'share' || activeMode === 'sinistrality' || activeMode === 'coverage', unit, pdm: activeMode === 'share' ? { rows: rows, key: item.key } : undefined, dimmed: dimmedSeries.has(item.key) })} /></Line>)}
+        {series.map((item) => <Line key={`hover-target-${item.key}`} dataKey={item.key} data-series-key={item.key} name={item.label} stroke="transparent" strokeWidth={8} pointerEvents={dimmedSeries.has(item.key) ? 'none' : 'stroke'} cursor="pointer" onClick={() => toggleSeries(item.key)} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />)}
         {rows.length > 1 && <Brush dataKey="period" height={24} stroke="#d4d4d8" fill="#fafafa" travellerWidth={9} tickFormatter={(period) => periodLabel(String(period), chartFrequency)} />}
       </LineChart>
       </ResponsiveContainer>

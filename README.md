@@ -43,9 +43,9 @@ Pendant le développement, Vite transmet les requêtes `/api` à `DEV_API_PROXY_
 
 ### Contrat de l’extracteur
 
-`POST /api/extractions` reçoit `file`, `perimeter` (`sociaux` ou `consolides`) et un champ `tables` répété pour chaque tableau (`actif`, `passif`, `cpc`, `esg`). L’ESG consolidé est indisponible. Le frontend interroge `GET /api/extractions/{job_id}` jusqu’à `completed` ou `failed`, puis lit `GET /api/extractions/{job_id}/results`. Chaque tableau garde son propre verdict `validated`, `failed` ou `needs_review` ; les liens d’artefacts Markdown et JSON de validation ne sont proposés que si le backend les fournit. Aucun export Excel n’est disponible.
+`POST /api/extractions` reçoit le PDF dans le champ `file` et lance l’extraction des sept tableaux : Actif, Passif et CPC consolidés, puis Actif, Passif, CPC et ESG sociaux. Le frontend interroge `GET /api/extractions/{job_id}` jusqu’à `completed` ou `failed`, puis lit `GET /api/extractions/{job_id}/results`. Les CSV sont affichés dans la page et téléchargeables avec `GET /api/extractions/{job_id}/artifacts/{table_id}/csv`. Chaque tableau conserve son état `validated`, `failed` ou `needs_review`.
 
-Les jobs sont conservés en mémoire par le backend et sont perdus à son redémarrage. Le nom du PDF doit contenir un sigle bancaire reconnu par son mapping (actuellement `AWB` ou `BOA`) ; l’API contrôle également sa taille, limitée à 100 Mio par défaut. Un seul processus Uvicorn doit servir l’API.
+L’API se trouve dans `BACKEND-Financial Extractor/api.py`. Depuis ce dossier backend, lancer `.\.venv\Scripts\python.exe api.py` ; l’environnement local contient les dépendances HTTP et utilise les dépendances du pipeline Python. Le modèle local de `Models/E5/multilingual-e5-small` est sélectionné automatiquement. Le port par défaut est `8000` ; pour utiliser `9000`, définir `PORT=9000` côté backend et `DEV_API_PROXY_TARGET=http://127.0.0.1:9000` avant `npm run dev` côté frontend. Les jobs sont conservés en mémoire et sont perdus au redémarrage du serveur ; lancer un seul processus Uvicorn. Le nom du PDF doit contenir un sigle bancaire reconnu et une période, par exemple `CP_CIH_Bank_T3_26.pdf` ou `ABB_Sept26.pdf`.
 
 ### Contrat de la vue bancaire
 

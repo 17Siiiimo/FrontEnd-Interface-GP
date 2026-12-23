@@ -117,8 +117,37 @@ export const RISK_LABELS: Record<RiskMode, string> = {
   coverage: 'Couverture',
 }
 
-export const COLORS = ['#087f8c', '#4659a9', '#9d5090', '#66843c', '#b28629', '#5274a9', '#b45f3c', '#458272', '#7656a6', '#9a7b23']
 export const PRIMARY_COLOR = '#ed6a25'
+
+// Stable colors for the institutions in the GPBM dataset. CIH keeps its orange accent.
+const BANK_SERIES_COLORS: Record<string, string> = {
+  AWB: '#2563eb',
+  BCP: '#c0263d',
+  'Bank Of Africa': '#15803d',
+  'SAHAM BANK': '#6d28d9',
+  CIH: PRIMARY_COLOR,
+  CAM: '#0891b2',
+  CDM: '#be185d',
+  BMCI: '#1f2937',
+  'Al Barid Bank': '#a16207',
+  'CDG Capital': '#7c2d12',
+  'CFG Bank': '#0f766e',
+  BCP2S: '#9333ea',
+  'Citi Bank': '#0369a1',
+  'La Caixa': '#dc2626',
+  Sabadell: '#4d7c0f',
+  'Arab Bank': '#475569',
+  FEC: '#0d9488',
+  'Bank Al Amal': '#a21caf',
+  UMB: '#854d0e',
+}
+
+export function bankSeriesColor(bankId: string): string {
+  if (BANK_SERIES_COLORS[bankId]) return BANK_SERIES_COLORS[bankId]
+  let hash = 0
+  for (const character of bankId) hash = (hash * 31 + character.charCodeAt(0)) >>> 0
+  return `hsl(${hash % 360} 65% 38%)`
+}
 
 export function frequencyPeriods(periods: string[], frequency: Frequency): string[] {
   if (frequency === 'monthly') return [...periods].sort()
@@ -255,6 +284,11 @@ export function tierForBank(model: GpbmModel, bank: string, period: string) {
   return rankBanks(model, 'credits', period, 'amount').find((row) => row.bank.id === bank)?.tier ?? 'other'
 }
 
-export function defaultChartBanks(model: GpbmModel, period: string, primaryBank: string): string[] {
-  return [...new Set([primaryBank, ...rankBanks(model, 'credits', period, 'amount').slice(0, 5).map((row) => row.bank.id)])]
+export function defaultChartBanks(model: GpbmModel, _period: string, _primaryBank: string): string[] {
+  const available = new Set(model.banks.filter((bank) => bank.kind === 'institution').map((bank) => bank.id))
+  return ['AWB', 'CIH', 'BMCI', 'CDM'].filter((bank) => available.has(bank))
+}
+
+export function defaultHistoryStart(periods: string[]): string {
+  return frequencyPeriods(periods, 'quarterly').at(-8) ?? periods[0] ?? ''
 }

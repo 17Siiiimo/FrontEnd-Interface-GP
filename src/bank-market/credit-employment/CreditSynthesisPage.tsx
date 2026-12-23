@@ -1,12 +1,14 @@
 import { BarChart3, Building2, Landmark, Percent, Users, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { LabelList, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@shared/components/ui/dialog'
 import { CREDIT_EMPLOYMENT_NAV } from '../../layout/analyseCihNav'
 import { AnalysisScopeFilters, type AnalysisScope } from '../AnalysisScope'
 import { BankMultiSelect } from '../overview/DashboardCharts'
+import { historicalAxisLabel, historicalAxisTicks, quarterlyValueLabelContent } from '../overview/QuarterlyValueLabels'
+import { useDimmedChartLines } from '../overview/useDimmedChartLines'
 import { buttonClass, ChartPanel, Definition, Field, inputClass, SectionTitle } from '../overview/ui'
-import { COLORS, defaultChartBanks, displayAmount, frequencyPeriods, METRIC_LABELS, percent, periodLabel, PRIMARY_COLOR, type Frequency, type GpbmMetric } from '../gpbmModel'
+import { bankSeriesColor, defaultChartBanks, defaultHistoryStart, displayAmount, frequencyPeriods, METRIC_LABELS, percent, periodLabel, PRIMARY_COLOR, type Frequency, type GpbmMetric } from '../gpbmModel'
 
 type CreditSynthesisMetric = Extract<GpbmMetric, 'credits' | 'clientGross' | 'sfsGross'>
 type CreditSynthesisHistoryMode = 'share' | 'amount'
@@ -196,9 +198,10 @@ function CreditSynthesisHistoryGraph({ scope, mode }: { scope: AnalysisScope; mo
   const model = scope.model
   const [metric, setMetric] = useState<CreditSynthesisMetric>('credits')
   const [frequency, setFrequency] = useState<Frequency>(scope.frequency)
-  const [start, setStart] = useState(scope.effectiveStart)
+  const [start, setStart] = useState(() => defaultHistoryStart(scope.periods))
   const [end, setEnd] = useState(scope.effectiveEnd)
   const [hoveredSeriesKey, setHoveredSeriesKey] = useState<string | null>(null)
+  const { dimmedSeries, toggleSeries } = useDimmedChartLines()
   const [selectedBanks, setSelectedBanks] = useState(() => defaultChartBanks(model, scope.effectiveReference, scope.primaryBank))
   const availablePeriods = useMemo(() => frequencyPeriods(scope.periods, frequency), [scope.periods, frequency])
   const effectiveStart = availablePeriods.find((period) => period >= start) ?? availablePeriods.at(-1) ?? ''
@@ -209,9 +212,9 @@ function CreditSynthesisHistoryGraph({ scope, mode }: { scope: AnalysisScope; mo
     setSelectedBanks((current) => current.includes(scope.primaryBank) ? current : [scope.primaryBank, ...current])
   }, [scope.primaryBank])
 
-  const series = useMemo<CreditSynthesisHistorySeries[]>(() => selectedBanks.flatMap((bank, index) => {
+  const series = useMemo<CreditSynthesisHistorySeries[]>(() => selectedBanks.flatMap((bank) => {
     const entity = model.banks.find((item) => item.id === bank)
-    return entity ? [{ key: `bank-${index}`, bank, label: entity.label, color: creditSynthesisBankColor(bank, scope.primaryBank) }] : []
+    return entity ? [{ key: `bank-${bank}`, bank, label: entity.label, color: bankSeriesColor(bank) }] : []
   }), [selectedBanks, model.banks, scope.primaryBank])
 
   const chartData = useMemo(() => periods.map((period) => {
@@ -293,7 +296,7 @@ function CreditSynthesisHistoryGraph({ scope, mode }: { scope: AnalysisScope; mo
       {hasValues ? (
         <>
           <div className="mb-3 mt-4 flex flex-wrap gap-x-3 gap-y-1" aria-label="Banques affichées dans le graphique">
-            {series.map((item) => <span key={item.key} className="inline-flex items-center gap-1.5 text-[10px] text-zinc-600"><span className="size-2.5 rounded-full" style={{ backgroundColor: item.color }} />{item.label}{item.bank === scope.primaryBank ? ' · principale' : ''}</span>)}
+            {series.map((item) => <button key={item.key} type="button" aria-pressed={dimmedSeries.has(item.key)} title={dimmedSeries.has(item.key) ? `Rétablir ${item.label}` : `Atténuer ${item.label}`} onClick={() => toggleSeries(item.key)} className={`inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-[10px] hover:bg-zinc-100 ${dimmedSeries.has(item.key) ? 'opacity-40' : ''} ${item.bank === 'CIH' ? 'font-extrabold text-orange-700' : 'text-zinc-600'}`}><span className="size-2.5 rounded-full" style={{ backgroundColor: item.color }} />{item.label}{item.bank === scope.primaryBank ? ' · principale' : ''}</button>)}
           </div>
           <div className="h-[420px] min-w-0 rounded-xl border border-zinc-100 bg-white p-3 sm:p-4" onMouseMove={(event) => {
             if (!(event.target instanceof Element)) return
@@ -301,13 +304,13 @@ function CreditSynthesisHistoryGraph({ scope, mode }: { scope: AnalysisScope; mo
             setHoveredSeriesKey(key ?? null)
           }} onMouseLeave={() => setHoveredSeriesKey(null)}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 18, bottom: 8, left: 4 }}>
+              <LineChart data={chartData} margin={{ top: 26, right: mode === 'share' ? 118 : 18, bottom: 8, left: 4 }}>
                 <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" />
-                <XAxis dataKey="period" tickFormatter={(value: string) => periodLabel(value, frequency)} minTickGap={28} tick={{ fontSize: 10, fill: '#71717a' }} />
+                <XAxis dataKey="period" ticks={historicalAxisTicks(periods, frequency)} tickFormatter={(value: string) => historicalAxisLabel(value, frequency)} minTickGap={28} tick={{ fontSize: 10, fill: '#71717a' }} />
                 <YAxis domain={[0, 'auto']} tickFormatter={(value: number) => mode === 'share' ? formatPercent(value) : `${displayAmount(value, scope.unit)} ${scope.unit}`} width={92} tick={{ fontSize: 10, fill: '#71717a' }} />
                 <Tooltip content={<CreditSynthesisHistoryTooltip frequency={frequency} model={model} unit={scope.unit} metric={metric} mode={mode} series={series} primaryBank={scope.primaryBank} hoveredSeriesKey={hoveredSeriesKey} />} />
-                {series.map((item) => <Line key={item.key} type="monotone" dataKey={item.key} data-series-key={item.key} name={item.label} stroke={item.color} strokeWidth={item.bank === scope.primaryBank ? 3 : 1.8} dot={false} activeDot={hoveredSeriesKey === item.key ? { r: 4 } : false} connectNulls={false} isAnimationActive={false} />)}
-                {series.map((item) => <Line key={`hover-${item.key}`} dataKey={item.key} data-series-key={item.key} stroke="transparent" strokeWidth={8} pointerEvents="stroke" dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />)}
+                {series.map((item) => <Line key={item.key} type="monotone" dataKey={item.key} data-series-key={item.key} name={item.label} stroke={item.color} strokeWidth={item.bank === 'CIH' ? 4 : 1.8} opacity={dimmedSeries.has(item.key) ? 0.3 : 1} cursor="pointer" onClick={() => toggleSeries(item.key)} dot={false} activeDot={hoveredSeriesKey === item.key ? { r: 4 } : false} connectNulls={false} isAnimationActive={false}><LabelList content={quarterlyValueLabelContent({ periods: periods, color: item.color, emphasis: item.bank === 'CIH', percentage: mode === 'share', unit: scope.unit, pdm: mode === 'share' ? { rows: chartData, key: item.key } : undefined, dimmed: dimmedSeries.has(item.key) })} /></Line>)}
+                {series.map((item) => <Line key={`hover-${item.key}`} dataKey={item.key} data-series-key={item.key} stroke="transparent" strokeWidth={8} pointerEvents={dimmedSeries.has(item.key) ? 'none' : 'stroke'} cursor="pointer" onClick={() => toggleSeries(item.key)} dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />)}
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -358,12 +361,6 @@ function CreditSynthesisHistoryTooltip({ active, label, payload, frequency, mode
   )
 }
 
-function creditSynthesisBankColor(bank: string, primaryBank: string) {
-  if (bank === primaryBank) return PRIMARY_COLOR
-  let hash = 0
-  for (let index = 0; index < bank.length; index++) hash = (hash * 31 + bank.charCodeAt(index)) >>> 0
-  return COLORS[hash % COLORS.length]
-}
 
 type CreditSynthesisBankCategory = 'leaders' | 'universal' | 'business' | 'foreign' | 'specialized' | 'other'
 type CreditSynthesisRankingMode = 'amount' | 'share'

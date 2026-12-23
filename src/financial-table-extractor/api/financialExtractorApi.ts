@@ -1,11 +1,12 @@
 export type Perimeter = 'sociaux' | 'consolides'
-export type TableId = 'actif' | 'passif' | 'cpc' | 'esg'
+export type TableId =
+  | 'consolides_actif' | 'consolides_passif' | 'consolides_cpc'
+  | 'sociaux_actif' | 'sociaux_passif' | 'sociaux_cpc' | 'sociaux_esg'
 export type JobState = 'queued' | 'running' | 'completed' | 'failed'
 export type ValidationState = 'validated' | 'failed' | 'needs_review'
 
 export interface ExtractionRequest {
   file: File
-  perimeter: Perimeter
   tables: TableId[]
 }
 
@@ -44,11 +45,9 @@ export interface TableResult {
   columns: string[]
   rows: string[][]
   grids: TableGrid[]
-  markdown: string | null
   validation_status: ValidationState
-  validation_details: Record<string, unknown> | null
   warnings: string[]
-  references: Partial<Record<'markdown_file' | 'markdown_url' | 'validation_file' | 'validation_url', string>>
+  references: Partial<Record<'csv_file' | 'csv_url', string>>
 }
 
 export interface ExtractionResults {
@@ -57,9 +56,27 @@ export interface ExtractionResults {
   bank_code: string
   bank_name: string
   report_name: string
-  perimeter: Perimeter
   validation_counts: Record<string, number>
   tables: TableResult[]
+}
+
+export interface DatabaseExportReport {
+  banque: string
+  feuille: string
+  valeurs_ecrites: number
+  dates_ajoutees: string[]
+  tableaux: Record<string, {
+    valeurs_ecrites: number
+    cellules_deja_remplies: number
+    labels_absents: string[]
+    raison?: string
+  }>
+}
+
+export interface KpiReport {
+  valeurs_ecrites: number
+  dates_ajoutees: Record<string, string[]>
+  banques: Record<string, number>
 }
 
 export class FinancialExtractorApiError extends Error {
@@ -120,8 +137,6 @@ async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
 export function createExtraction(selection: ExtractionRequest, signal: AbortSignal): Promise<JobAccepted> {
   const formData = new FormData()
   formData.append('file', selection.file)
-  formData.append('perimeter', selection.perimeter)
-  selection.tables.forEach((table) => formData.append('tables', table))
   return requestJson<JobAccepted>('/api/extractions', { method: 'POST', body: formData, signal })
 }
 
@@ -133,8 +148,16 @@ export function getExtractionResults(jobId: string, signal: AbortSignal): Promis
   return requestJson<ExtractionResults>(`/api/extractions/${encodeURIComponent(jobId)}/results`, { signal })
 }
 
+export function exportToDatabase(jobId: string): Promise<DatabaseExportReport> {
+  return requestJson<DatabaseExportReport>(`/api/extractions/${encodeURIComponent(jobId)}/export`, { method: 'POST' })
+}
+
+export function generateKpi(jobId: string): Promise<KpiReport> {
+  return requestJson<KpiReport>(`/api/extractions/${encodeURIComponent(jobId)}/kpi`, { method: 'POST' })
+}
+
 export async function getArtifact(path: string, signal: AbortSignal): Promise<Blob> {
-  if (!/^\/api\/extractions\/[^/?#]+\/artifacts\/(actif|passif|cpc|esg)\/(markdown|validation)$/.test(path)) {
+  if (!/^\/api\/extractions\/[^/?#]+\/artifacts\/(consolides_(actif|passif|cpc)|sociaux_(actif|passif|cpc|esg))\/csv$/.test(path)) {
     throw new FinancialExtractorApiError('Lien d’artefact invalide.')
   }
   return (await request(path, { signal })).blob()

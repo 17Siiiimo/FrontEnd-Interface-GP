@@ -1,32 +1,36 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Download, FileText } from 'lucide-react'
+import { AlertTriangle, BarChart3, Check, Database, FileText, X } from 'lucide-react'
 import { Button } from '@shared/components/ui/button'
 import {
   createExtraction,
-  getArtifact,
+  exportToDatabase,
+  generateKpi,
   getExtractionResults,
   getExtractionStatus,
   FinancialExtractorApiError,
   type ExtractionRequest,
-  type ExtractionResults,
   type JobAccepted,
   type JobState,
-  type JobStatus,
   type TableId,
   type TableResult,
   type ValidationState,
 } from './api/financialExtractorApi'
+import { useExtractorResultsCache } from './ExtractorResultsCache'
 import { ExtractorErrorBoundary } from './components/ExtractorErrorBoundary'
+import { BankLogo } from './components/BankLogo'
 import { ExtractorResultsTable } from './components/ExtractorResultsTable'
 import { ExtractorSelectionPanel } from './components/ExtractorSelectionPanel'
 import { cn, toDisplayError } from './lib/utils'
 
 const POLL_INTERVAL_MS = 2000
 const TABLE_LABELS: Record<TableId, string> = {
-  actif: 'Bilan Actif',
-  passif: 'Bilan Passif',
-  cpc: 'Compte de Produits et Charges (CPC)',
-  esg: 'État des soldes de gestion (ESG)',
+  consolides_actif: 'Actif consolidé',
+  consolides_passif: 'Passif consolidé',
+  consolides_cpc: 'CPC consolidé',
+  sociaux_actif: 'Actif social',
+  sociaux_passif: 'Passif social',
+  sociaux_cpc: 'CPC social',
+  sociaux_esg: 'ESG social',
 }
 const JOB_LABELS: Record<JobState, string> = {
   queued: 'En attente',
@@ -65,110 +69,58 @@ function stageLabel(stage: string): string {
   return labels[stage] ?? stage
 }
 
-interface ResultCardProps {
-  table: TableResult
-  downloading: string | null
-  onDownload: (path: string, filename: string, key: string) => void
-}
-
-function ResultCard({ table, downloading, onDownload }: ResultCardProps) {
+function ResultCard({ table }: { table: TableResult }) {
   const grids = table.grids.length > 0
     ? table.grids
     : table.columns.length > 0 ? [{ columns: table.columns, rows: table.rows }] : []
-  const markdownUrl = table.references.markdown_url
-  const validationUrl = table.references.validation_url
 
   return (
-    <article className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-base font-semibold text-zinc-900">{table.label}</h3>
-          {table.page !== null && <p className="mt-1 text-xs text-zinc-500">Page {table.page} du rapport</p>}
-        </div>
-        <span className={cn(
-          'rounded-full px-3 py-1 text-xs font-semibold',
-          table.validation_status === 'validated' && 'bg-emerald-50 text-emerald-700',
-          table.validation_status === 'failed' && 'bg-rose-50 text-rose-700',
-          table.validation_status === 'needs_review' && 'bg-amber-50 text-amber-800',
-        )}>
-          {VALIDATION_LABELS[table.validation_status]}
-        </span>
-      </div>
+    <article className="space-y-3">
+        {(table.validation_status !== 'validated' || table.warnings.length > 0) && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-900">
+            {table.validation_status !== 'validated' && (
+              <p className="font-medium">Ce tableau n’est pas validé. Vérifiez ses lignes et montants dans le PDF.</p>
+            )}
+            {table.warnings.length > 0 && (
+              <ul className={cn('list-disc space-y-1 pl-5', table.validation_status !== 'validated' && 'mt-1')}>
+                {table.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
 
-      {table.validation_status !== 'validated' && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Ce tableau n’est pas validé. Vérifiez ses lignes et montants dans le PDF avant utilisation.
-        </p>
-      )}
-
-      {table.warnings.length > 0 && (
-        <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 px-4 py-3 text-sm text-amber-900">
-          <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" aria-hidden />Avertissements</p>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            {table.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}
-          </ul>
-        </div>
-      )}
-
-      {grids.length === 0 && <p className="text-sm text-zinc-500">Aucune grille de résultats exploitable n’est disponible pour ce tableau.</p>}
-      {grids.map((grid, index) => (
-        <div key={index} className="space-y-2">
-          {grids.length > 1 && <h4 className="text-sm font-semibold text-zinc-700">Grille {index + 1}</h4>}
-          {grid.columns.length > 0
-            ? <ExtractorResultsTable headers={grid.columns} rows={grid.rows} />
-            : <p className="text-sm text-zinc-500">Cette grille ne contient aucune colonne exploitable.</p>}
-        </div>
-      ))}
-
-      {(markdownUrl || validationUrl) && (
-        <div className="flex flex-wrap gap-2 border-t border-zinc-100 pt-4">
-          {markdownUrl && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={downloading !== null}
-              onClick={() => onDownload(markdownUrl, table.references.markdown_file ?? `${table.id}.md`, `${table.id}:markdown`)}
-              className="rounded-lg text-sm"
-            >
-              <Download aria-hidden />{downloading === `${table.id}:markdown` ? 'Téléchargement…' : 'Télécharger Markdown'}
-            </Button>
-          )}
-          {validationUrl && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={downloading !== null}
-              onClick={() => onDownload(validationUrl, table.references.validation_file ?? `${table.id}_validation.json`, `${table.id}:validation`)}
-              className="rounded-lg text-sm"
-            >
-              <Download aria-hidden />{downloading === `${table.id}:validation` ? 'Téléchargement…' : 'Télécharger la validation JSON'}
-            </Button>
-          )}
-        </div>
-      )}
+        {grids.length === 0 && <p className="text-sm text-zinc-500">Aucune grille de résultats exploitable n’est disponible pour ce tableau.</p>}
+        {grids.map((grid, index) => (
+          <div key={index} className="space-y-2">
+            {grids.length > 1 && <h4 className="px-1 text-xs font-semibold text-zinc-600">Grille {index + 1}</h4>}
+            {grid.columns.length > 0
+              ? <ExtractorResultsTable headers={grid.columns} rows={grid.rows} />
+              : <p className="text-sm text-zinc-500">Cette grille ne contient aucune colonne exploitable.</p>}
+          </div>
+        ))}
     </article>
   )
 }
 
 function FinancialTableExtractorContent() {
+  const { cache, setCache } = useExtractorResultsCache()
+  const { results, jobStatus, activeTableKey, requestedTables } = cache
   const [tracking, setTracking] = useState<Tracking | null>(null)
-  const [jobStatus, setJobStatus] = useState<JobStatus | null>(null)
-  const [results, setResults] = useState<ExtractionResults | null>(null)
-  const [activeTableId, setActiveTableId] = useState<TableId | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [error, setError] = useState('')
   const [canRetryTracking, setCanRetryTracking] = useState(false)
-  const [artifactError, setArtifactError] = useState('')
-  const [downloading, setDownloading] = useState<string | null>(null)
+  const [isExporting, setIsExporting] = useState(false)
+  const [exportMessage, setExportMessage] = useState('')
+  const [hasExported, setHasExported] = useState(false)
+  const [isGeneratingKpi, setIsGeneratingKpi] = useState(false)
+  const [kpiMessage, setKpiMessage] = useState('')
   const runIdRef = useRef(0)
   const processingRef = useRef(false)
   const submissionRef = useRef<AbortController | null>(null)
-  const artifactRef = useRef<AbortController | null>(null)
 
   useEffect(() => () => {
     runIdRef.current += 1
     submissionRef.current?.abort()
-    artifactRef.current?.abort()
   }, [])
 
   useEffect(() => {
@@ -182,7 +134,7 @@ function FinancialTableExtractorContent() {
       try {
         const status = await getExtractionStatus(accepted.job_id, controller.signal)
         if (!isCurrent()) return
-        setJobStatus(status)
+        setCache((current) => ({ ...current, jobStatus: status }))
 
         if (status.status === 'failed') {
           setError(status.error?.message ?? 'Le traitement du rapport a échoué.')
@@ -193,8 +145,9 @@ function FinancialTableExtractorContent() {
         if (status.status === 'completed') {
           const output = await getExtractionResults(accepted.job_id, controller.signal)
           if (!isCurrent()) return
-          setResults(output)
-          setActiveTableId(output.tables.find((table) => tracking.requestedTables.includes(table.id))?.id ?? null)
+          const firstTable = output.tables.find((table) => tracking.requestedTables.includes(table.id))
+          const firstTableKey = firstTable ? `${firstTable.perimeter}:${firstTable.id}` : null
+          setCache((current) => ({ ...current, results: output, activeTableKey: firstTableKey }))
           processingRef.current = false
           setIsProcessing(false)
           return
@@ -215,7 +168,7 @@ function FinancialTableExtractorContent() {
       controller.abort()
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [tracking])
+  }, [tracking, setCache])
 
   const handleSubmit = async (selection: ExtractionRequest) => {
     if (processingRef.current) return
@@ -223,16 +176,13 @@ function FinancialTableExtractorContent() {
     const runId = ++runIdRef.current
     const controller = new AbortController()
     submissionRef.current = controller
-    artifactRef.current?.abort()
-    artifactRef.current = null
-    setDownloading(null)
     setTracking(null)
-    setJobStatus(null)
-    setResults(null)
-    setActiveTableId(null)
+    setCache({ results: null, jobStatus: null, activeTableKey: null, requestedTables: selection.tables })
     setError('')
+    setExportMessage('')
+    setHasExported(false)
+    setKpiMessage('')
     setCanRetryTracking(false)
-    setArtifactError('')
     setIsProcessing(true)
 
     try {
@@ -258,52 +208,51 @@ function FinancialTableExtractorContent() {
     setTracking({ ...tracking, attempt: tracking.attempt + 1 })
   }
 
-  const handleDownload = async (path: string, filename: string, key: string) => {
-    if (artifactRef.current) return
-    const controller = new AbortController()
-    artifactRef.current = controller
-    setDownloading(key)
-    setArtifactError('')
+  const currentStatus = jobStatus?.status ?? tracking?.accepted.status
+  const handleExport = async () => {
+    if (!results || isExporting) return
+    setIsExporting(true)
+    setExportMessage('')
     try {
-      const blob = await getArtifact(path, controller.signal)
-      if (controller.signal.aborted) return
-      const objectUrl = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = objectUrl
-      link.download = filename
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+      const report = await exportToDatabase(results.job_id)
+      setHasExported(true)
+      const absents = Object.values(report.tableaux).reduce((total, table) => total + table.labels_absents.length, 0)
+      const ignores = Object.values(report.tableaux).filter((table) => table.raison).length
+      setExportMessage(`${report.valeurs_ecrites} valeur(s) ajoutée(s) dans la feuille ${report.feuille}.${report.dates_ajoutees.length ? ` Date(s) créée(s) : ${report.dates_ajoutees.join(', ')}.` : ''}${absents ? ` ${absents} libellé(s) sans correspondance dans la base.` : ''}${ignores ? ` ${ignores} tableau(x) ignoré(s) faute de dates exploitables.` : ''}`)
     } catch (caught) {
-      if (!controller.signal.aborted) setArtifactError(toDisplayError(caught))
+      setExportMessage(toDisplayError(caught))
     } finally {
-      if (artifactRef.current === controller) {
-        artifactRef.current = null
-        if (!controller.signal.aborted) setDownloading(null)
-      }
+      setIsExporting(false)
     }
   }
-
-  const currentStatus = jobStatus?.status ?? tracking?.accepted.status
+  const handleKpi = async () => {
+    if (!results || !hasExported || isGeneratingKpi) return
+    setIsGeneratingKpi(true)
+    setKpiMessage('')
+    try {
+      const report = await generateKpi(results.job_id)
+      setKpiMessage(`${report.valeurs_ecrites} valeur(s) KPI ajoutée(s) dans la base.`)
+    } catch (caught) {
+      setKpiMessage(toDisplayError(caught))
+    } finally {
+      setIsGeneratingKpi(false)
+    }
+  }
   const statusIsStale = Boolean(error) && jobStatus?.status !== 'failed' && jobStatus?.status !== 'completed'
-  const shownTables = results?.tables.filter((table) => tracking?.requestedTables.includes(table.id)) ?? []
-  const activeTable = shownTables.find((table) => table.id === activeTableId) ?? shownTables[0] ?? null
+  const shownTables = results?.tables.filter((table) => requestedTables.includes(table.id)) ?? []
+  const activeTable = shownTables.find((table) => `${table.perimeter}:${table.id}` === activeTableKey) ?? shownTables[0] ?? null
+  const selectedTableKey = activeTable ? `${activeTable.perimeter}:${activeTable.id}` : ''
 
   return (
-    <main className="flex-1 space-y-6 overflow-auto bg-zinc-50/60 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
-      <header className="flex items-start gap-4 border-b border-zinc-200/70 pb-6">
-        <span aria-hidden className="mt-1 h-12 w-1 shrink-0 rounded-full bg-brand" />
-        <div className="min-w-0">
-          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-brand">Analyse financière</p>
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">Financial Table Extractor</h1>
-          <p className="mt-2 text-sm leading-relaxed text-zinc-500">Importez un rapport PDF et choisissez les tableaux à analyser.</p>
-        </div>
+    <main className="flex-1 overflow-auto bg-zinc-50/60 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
+      <header className="mb-4 w-full text-left">
+        <h1 className="text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl">Extraction des données à partir des publications financières</h1>
+        {!results && <p className="mt-1 text-sm text-zinc-500">Importez un rapport PDF pour lancer l’extraction automatique des tableaux financiers.</p>}
       </header>
 
-      <ExtractorSelectionPanel isProcessing={isProcessing} onSubmit={(selection) => void handleSubmit(selection)} />
+      <ExtractorSelectionPanel compact={Boolean(results)} isProcessing={isProcessing} onSubmit={(selection) => void handleSubmit(selection)} />
 
-      {!results && <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm sm:p-6" aria-live="polite">
+      {!results && (isProcessing || tracking || error) && <section className="mx-auto mt-5 w-full max-w-3xl rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm sm:p-6" aria-live="polite">
         <div className="flex items-start gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-500">
             <FileText className="size-5" aria-hidden />
@@ -334,91 +283,74 @@ function FinancialTableExtractorContent() {
       </section>}
 
       {results && (
-        <section className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]" aria-label="Résultats de l’extraction">
-          <aside className="space-y-4">
-            <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-sm">
-              <h2 className="text-base font-semibold text-zinc-900">Résultats</h2>
-              <div className="mt-4 space-y-3 border-b border-zinc-100 pb-4 text-sm">
-                <p className="flex items-start justify-between gap-3 text-zinc-600">
-                  <span>Statut</span>
-                  <span className="text-right font-semibold text-zinc-900">{JOB_LABELS[jobStatus?.status ?? results.status]}</span>
-                </p>
-                <p className="flex flex-col gap-1 text-zinc-600">
-                  <span>Étape actuelle</span>
-                  <span className="font-medium leading-snug text-zinc-800">{stageLabel(jobStatus?.stage ?? results.status)}</span>
-                </p>
-              </div>
-
-              <div className="space-y-1 border-b border-zinc-100 py-4">
-                <p className="text-sm font-semibold leading-snug text-zinc-900">{results.bank_name}</p>
-                <p className="break-words text-xs text-zinc-500">{results.report_name}</p>
-                <p className="pt-1 text-xs text-zinc-600">Comptes {results.perimeter === 'sociaux' ? 'sociaux' : 'consolidés'}</p>
-              </div>
-
-              <div className="pt-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-zinc-900">Tableaux extraits</h3>
-                  <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">
-                    {shownTables.length}
-                  </span>
+        <section className="mx-auto mt-4 w-full max-w-none" aria-label="Résultats de l’extraction">
+          <div className="rounded-xl border border-zinc-200 bg-white px-3 py-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-center gap-3">
+                <BankLogo bankCode={results.bank_code} bankName={results.bank_name} />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-zinc-900">{results.bank_name}</p>
+                  <p className="truncate text-xs text-zinc-500" title={results.report_name}>{results.report_name}</p>
                 </div>
-                {shownTables.length > 0 ? (
-                  <div role="group" aria-label="Sélectionner un tableau extrait" className="space-y-2">
-                    {shownTables.map((table) => {
-                      const selected = table.id === activeTable?.id
-                      return (
-                        <button
-                          key={table.id}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setActiveTableId(table.id)}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-                            selected
-                              ? 'border-brand/50 bg-brand/5 ring-1 ring-brand/25'
-                              : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50',
-                          )}
-                        >
-                          <span className="min-w-0">
-                            <span className="block text-sm font-semibold leading-snug text-zinc-900">{table.label}</span>
-                            <span className={cn(
-                              'mt-1 block text-xs font-medium',
-                              table.validation_status === 'validated' && 'text-emerald-700',
-                              table.validation_status === 'failed' && 'text-rose-700',
-                              table.validation_status === 'needs_review' && 'text-amber-700',
-                            )}>
-                              {VALIDATION_LABELS[table.validation_status]}
-                            </span>
-                          </span>
-                          <span aria-hidden className={cn(
-                            'size-2.5 shrink-0 rounded-full',
-                            table.validation_status === 'validated' && 'bg-emerald-500',
-                            table.validation_status === 'failed' && 'bg-rose-500',
-                            table.validation_status === 'needs_review' && 'bg-amber-500',
-                          )} />
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs leading-relaxed text-zinc-500">Aucun tableau demandé n’est présent dans les résultats renvoyés par le serveur.</p>
-                )}
               </div>
-
-              {artifactError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-xs leading-relaxed text-rose-700">{artifactError}</p>}
+              <div className="flex w-full flex-col gap-2 sm:w-48">
+                <Button type="button" variant="outline" onClick={() => void handleExport()} disabled={isExporting} className="h-9 w-full rounded-lg border-emerald-600 bg-emerald-600 text-sm text-white hover:border-emerald-700 hover:bg-emerald-700 hover:text-white">
+                  <Database className="size-4" aria-hidden />
+                  {isExporting ? 'Export en cours…' : 'Export to Database'}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => void handleKpi()} disabled={!hasExported || isExporting || isGeneratingKpi} className="h-9 w-full rounded-lg border-blue-600 bg-blue-600 text-sm text-white hover:border-blue-700 hover:bg-blue-700 hover:text-white">
+                  <BarChart3 className="size-4" aria-hidden />
+                  {isGeneratingKpi ? 'Calcul des KPI…' : 'KPI - Generator'}
+                </Button>
+              </div>
             </div>
-          </aside>
+            {exportMessage && <p role="status" className="mt-3 text-sm text-zinc-700">{exportMessage}</p>}
+            {kpiMessage && <p role="status" className="mt-2 text-sm text-zinc-700">{kpiMessage}</p>}
+            {shownTables.length > 0 && (
+              <div role="group" aria-label="Sélectionner un tableau extrait" className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3">
+                <span className="mr-1 text-xs font-medium text-zinc-500">Tableau</span>
+                {shownTables.map((table) => {
+                  const tableKey = `${table.perimeter}:${table.id}`
+                  const selected = tableKey === selectedTableKey
+                  const StatusIcon = table.validation_status === 'validated'
+                    ? Check
+                    : table.validation_status === 'failed' ? X : AlertTriangle
+                  const statusColor = table.validation_status === 'validated'
+                    ? 'text-emerald-600'
+                    : table.validation_status === 'failed' ? 'text-rose-600' : 'text-amber-600'
 
-          <div className="min-w-0" aria-live="polite">
+                  return (
+                    <button
+                      key={`${table.perimeter}-${table.id}`}
+                      type="button"
+                      aria-label={`${TABLE_LABELS[table.id]}${table.page !== null ? ` — page ${table.page}` : ''} ${table.perimeter === 'consolides' ? 'consolidé' : 'social'} : ${VALIDATION_LABELS[table.validation_status]}`}
+                      aria-pressed={selected}
+                      title={table.label}
+                      onClick={() => setCache((current) => ({ ...current, activeTableKey: tableKey }))}
+                      className={cn(
+                        'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+                        selected
+                          ? 'border-brand/40 bg-orange-50 text-zinc-900'
+                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50',
+                      )}
+                    >
+                      <StatusIcon className={cn('size-3.5 shrink-0', statusColor)} aria-hidden />
+                      <span className="truncate">{TABLE_LABELS[table.id]}{table.page !== null ? ` — page ${table.page}` : ''}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 min-w-0" aria-live="polite">
             {activeTable ? (
               <ResultCard
-                key={activeTable.id}
+                key={`${activeTable.perimeter}-${activeTable.id}`}
                 table={activeTable}
-                downloading={downloading}
-                onDownload={(path, filename, key) => void handleDownload(path, filename, key)}
               />
             ) : (
-              <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 text-sm text-zinc-600 shadow-sm">
+              <div className="rounded-2xl border border-zinc-200/80 bg-white p-8 text-center text-sm text-zinc-500 shadow-sm">
                 Aucun résultat de tableau n’est disponible à afficher.
               </div>
             )}
